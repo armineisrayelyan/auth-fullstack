@@ -73,5 +73,5 @@ jobs:
         run: npx wait-on http://localhost:3000/health http://localhost:5173 --timeout 60000
 
       - name: Run Playwright tests
-        run: npx playwright test
+        run: npm run test:e2e
         working-directory: ./auth-frontend
