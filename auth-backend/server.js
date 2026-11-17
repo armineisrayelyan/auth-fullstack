@@ -1,4 +1,4 @@
-require('dotenv').config();
+const dotenv = require('dotenv');
 const http = require('http');
 const mongoose = require('mongoose');
 const { Server } = require('socket.io');
@@ -8,6 +8,9 @@ const Message = require('./models/Message')
 const Conversation = require('./models/Conversation')
 const User = require('./models/User')
 
+dotenv.config({
+    path: process.env.NODE_ENV === 'test' ? '.env.test' : '.env',
+});
 mongoose.connect(process.env.MONGO_URI)
     .then(() => console.log('MongoDB connected'))
     .catch(err => console.log(err));

@@ -1,8 +1,7 @@
 import {test, expect} from '@playwright/test';
 import {createUser} from "./helpers/auth.js";
 test('user can login', async ({page,request}) => {
-    const { email} = await createUser(request)
-    const { password } = await createUser(request)
+    const { email , password} = await createUser(request)
     await page.goto('http://localhost:5173/login');
     await page.fill('input[data-testid="email-input"]',email);
     await page.fill('input[data-testid="password"]', password);

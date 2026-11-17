@@ -1,0 +1,5 @@
+{
+  "scripts": {
+    "test:load": "k6 run load-tests/auth-load.js"
+  }
+}
