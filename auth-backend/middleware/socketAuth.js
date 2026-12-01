@@ -2,7 +2,6 @@ const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 
 const socketAuth = async (socket, next) => {
-    console.log('Socket auth token:', socket.handshake.auth.token);
 
     try{
         const token = socket.handshake.auth?.token;

@@ -7,6 +7,12 @@ const socketAuth =  require("./middleware/socketAuth");
 const Message = require('./models/Message')
 const Conversation = require('./models/Conversation')
 const User = require('./models/User')
+const pendingDisconnectUpdates = new Set();
+const waitForDisconnectUpdates = async () => {
+    while (pendingDisconnectUpdates.size > 0) {
+        await Promise.allSettled([...pendingDisconnectUpdates]);
+    }
+};
 
 dotenv.config({
     path: process.env.NODE_ENV === 'test' ? '.env.test' : '.env',
@@ -34,9 +40,16 @@ io.on('connection', async (socket) => {
     const conversations = await Conversation.find({
         participants: socket.user.id,
     });
-    conversations.forEach(c=>{
+    conversations.forEach(c => {
         socket.join(c._id.toString());
     });
+
+    console.log(
+        'User:',
+        socket.user.id,
+        'Conversations:',
+        conversations.map(c => c._id.toString())
+    );
     console.log('Joined all conversations');
     socket.emit("ready");
 
@@ -61,6 +74,12 @@ io.on('connection', async (socket) => {
     });
 
     socket.on('sendMessage', async ({conversationId, text}) => {
+        console.log('Sending to conversation:', conversationId.toString());
+
+        console.log(
+            'Room members:',
+            [...(io.sockets.adapter.rooms.get(conversationId.toString()) || [])]
+        );
         const conversation = await Conversation.findById(conversationId);
         if (!conversation) return;
 
@@ -94,13 +113,21 @@ io.on('connection', async (socket) => {
         io.to(conversationId).emit('newMessage', populated);
         io.to(conversationId).emit('conversationUpdated', updatedConversation);
     });
-    socket.on('disconnect', async () => {
+    socket.on('disconnect', () => {
         console.log('User disconnected:', socket.user.id);
-        await User.findByIdAndUpdate(socket.user.id, {
+
+        const update = User.findByIdAndUpdate(socket.user.id, {
             isOnline: false,
             lastSeen: new Date(),
-        });
-    })
+        }).exec();
+
+        pendingDisconnectUpdates.add(update);
+
+        update.then(
+            () => pendingDisconnectUpdates.delete(update),
+            () => pendingDisconnectUpdates.delete(update)
+        );
+    });
     socket.on('markAsRead', async (conversationId) => {
         const conversation = await Conversation.findById(conversationId);
         if (!conversation) return;
@@ -121,4 +148,8 @@ if (require.main === module) {
     });
 }
 
-module.exports = { io, server };
+module.exports = {
+    io,
+    server,
+    waitForDisconnectUpdates,
+};

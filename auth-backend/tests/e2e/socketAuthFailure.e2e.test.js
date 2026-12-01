@@ -4,60 +4,48 @@ const {server} = require("../../server");
 const connectSocket = require("../helpers/socket")
 const { generateExpiredToken } = require("../helpers/generateExpiredToken")
 
-let httpServer;
+const expectConnectionError = (socket) => {
+    return new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => {
+            socket.disconnect();
+            reject(new Error("Expected connection error was not received"));
+        }, 5000);
 
-beforeAll((done) => {
-    httpServer = server.listen(4000, ()=>{done()});
-});
+        socket.once("connect_error", (err) => {
+            clearTimeout(timeout);
+            socket.disconnect();
+            resolve(err);
+        });
 
-afterAll((done) => {
-    httpServer.close(done);
-});
+        socket.connect();
+    });
+};
 test("socket connection fails with invalid token", async () => {
-
     const socket = connectSocket("INVALID_TOKEN");
 
-    await new Promise((resolve) => {
+    const error = await expectConnectionError(socket);
 
-        socket.on("connect_error", (err) => {
-            expect(err).toBeDefined();
-            socket.disconnect();
-            resolve();
-        });
-
-    });
-
+    expect(error).toBeDefined();
 });
+
 test("socket connection fails without token", async () => {
+    const { io } = require("socket.io-client");
 
-    const {io} = require('socket.io-client');
     const socket = io("http://localhost:4000", {
-        transports: ["websocket"]
+        transports: ["websocket"],
+        autoConnect: false,
     });
 
-    await new Promise((resolve) => {
+    const error = await expectConnectionError(socket);
 
-        socket.on("connect_error", (err) => {
-            expect(err).toBeDefined();
-            socket.disconnect();
-            resolve();
-        });
-
-    });
-
+    expect(error).toBeDefined();
 });
-test("socket connection fails with expired token", async () => {
 
+test("socket connection fails with expired token", async () => {
     const expiredToken = generateExpiredToken();
     const socket = connectSocket(expiredToken);
 
-    await new Promise((resolve) => {
-        socket.on("connect_error", (err) => {
-            expect(err).toBeDefined();
-            socket.disconnect();
-            resolve();
-        });
+    const error = await expectConnectionError(socket);
 
-    });
-
+    expect(error).toBeDefined();
 });

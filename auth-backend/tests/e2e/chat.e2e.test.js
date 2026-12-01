@@ -8,16 +8,26 @@ let httpServer;
 let socket1;
 let socket2;
 beforeAll((done) => {
-    httpServer = server.listen(4000, ()=>{done()});
+    httpServer = server.listen(4000, done);
 });
 
 afterEach(() => {
-    if (socket1?.connected) socket1.disconnect();
-    if (socket2?.connected) socket2.disconnect();
+    socket1?.disconnect();
+    socket2?.disconnect();
+
+    socket1 = null;
+    socket2 = null;
 });
 
-afterAll((done) => {
-    httpServer.close(done);
+afterAll(async () => {
+    if (httpServer?.listening) {
+        await new Promise((resolve, reject) => {
+            httpServer.close((error) => {
+                if (error) reject(error);
+                else resolve();
+            });
+        });
+    }
 });
 
 test("full chat flow (E2E)", async () => {
@@ -64,44 +74,67 @@ test("full chat flow (E2E)", async () => {
 
     const conversationId = conversation.body._id
 
-    socket1 = connectSocket(token1)
-    socket2 = connectSocket(token2)
+    socket1 = connectSocket(token1);
+    socket2 = connectSocket(token2);
 
-    await new Promise( async (resolve,reject) => {
+    const waitForReady = (socket) => {
+        return new Promise((resolve, reject) => {
+            const timeout = setTimeout(() => {
+                reject(new Error("Socket ready timeout"));
+            }, 10000);
+
+            socket.once("ready", () => {
+                clearTimeout(timeout);
+                resolve();
+            });
+
+            socket.once("connect_error", (error) => {
+                clearTimeout(timeout);
+                reject(error);
+            });
+
+            socket.connect();
+        });
+    };
+
+    await Promise.all([
+        waitForReady(socket1),
+        waitForReady(socket2),
+    ]);
+
+    await new Promise((resolve, reject) => {
         let messageReceived = false;
+
         const timeout = setTimeout(() => {
-            reject(new Error("E2E timeout"));
+            reject(new Error(
+                `Chat flow timeout. Message received: ${messageReceived}`
+            ));
         }, 20000);
 
-        await new Promise(res => socket1.once("ready",res));
-        await new Promise(res => socket2.once("ready",res));
-        await new Promise(r=>setTimeout(r,100));
-
-        socket2.once("newMessage", message => {
-            expect(message.text).toEqual("Hello")
+        socket2.once("newMessage", (message) => {
+            expect(message.text).toBe("Hello");
             messageReceived = true;
-        })
-        socket2.on("conversationUpdated", conv => {
-            if (!messageReceived) return;
+        });
+
+        socket2.on("conversationUpdated", (conv) => {
             const unread = conv.unreadCount[user2Login.body.user._id];
-            if (unread === 1){
-                expect(conv.lastMessage.text).toEqual("Hello")
-                expect(conv.unreadCount[user2Login.body.user._id]).toBe(1)
-                socket2.emit("markAsRead", conversationId)
+
+            if (messageReceived && unread === 1) {
+                expect(conv.lastMessage.text).toBe("Hello");
+                socket2.emit("markAsRead", conversationId);
             }
-            if (unread === 0){
-                expect(conv.unreadCount[user2Login.body.user._id]).toBe(0)
+
+            if (messageReceived && unread === 0) {
                 clearTimeout(timeout);
-                socket1.disconnect();
-                socket2.disconnect();
                 resolve();
             }
-        })
+        });
+
         socket1.emit("sendMessage", {
             conversationId,
-            text: 'Hello'
+            text: "Hello",
         });
-    })
+    });
 })
 test("user receives message from another conversation without joining it", async () => {
     const user1 = await loginUser();
@@ -112,33 +145,56 @@ test("user receives message from another conversation without joining it", async
         .set("Authorization", `Bearer ${user1.body.accessToken}`)
         .send({ userId: user2.body.user._id });
 
+    expect(conversation.status).toBe(200);
+    expect(conversation.body._id).toBeDefined();
+
     const conversationId = conversation.body._id;
     socket1 = connectSocket(user1.body.accessToken);
     socket2 = connectSocket(user2.body.accessToken);
 
-    await new Promise(async(resolve,reject) => {
+    const connectAndWait = (socket) => new Promise((resolve, reject) => {
         const timeout = setTimeout(() => {
-            socket1.disconnect();
-            socket2.disconnect();
-            reject(new Error("timeout"));
-        }, 20000);
-        await new Promise(res => socket1.once("connect", res));
-        await new Promise(res => socket2.once("connect", res));
+            reject(new Error("Socket did not become ready"));
+        }, 10000);
 
-        await new Promise(r => setTimeout(r, 100));
-
-        socket2.once("newMessage", message => {
-            expect(message.text).toEqual("Hello from another conversation")
+        socket.once("ready", () => {
             clearTimeout(timeout);
-            socket1.disconnect();
-            socket2.disconnect();
             resolve();
         });
+
+        socket.once("connect_error", (error) => {
+            clearTimeout(timeout);
+            reject(error);
+        });
+
+        socket.connect();
+    });
+
+    await Promise.all([
+        connectAndWait(socket1),
+        connectAndWait(socket2),
+    ]);
+    await new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => {
+            reject(new Error("Message was not received within 20 seconds"));
+        }, 20000);
+
+        socket2.once("newMessage", (message) => {
+            clearTimeout(timeout);
+
+            try {
+                expect(message.text).toEqual("Hello from another conversation");
+                resolve();
+            } catch (error) {
+                reject(error);
+            }
+        });
+
         socket1.emit("sendMessage", {
             conversationId,
-            text: 'Hello from another conversation'
+            text: "Hello from another conversation",
         });
-    })
+    });
 })
 test("user not in conversation cannot send message", async () => {
 
